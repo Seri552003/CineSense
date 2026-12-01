@@ -1,3 +1,3 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 python -m src.retrieval.faiss_index --build
