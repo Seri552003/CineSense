@@ -30,3 +30,10 @@ frontend/dist/
 
 # OS
 .DS_Store
+
+# Feedback logs & scratch
+data/feedback/
+*.log
+
+# Tooling
+.pytest_cache/

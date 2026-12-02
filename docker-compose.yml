@@ -1,17 +1,42 @@
-version: "3.9"
+# Train first (artifacts/ must exist), then: docker compose up --build
 services:
-  api:
-    build: .
-    ports:
-      - "8000:8000"
-    env_file: .env
-    depends_on:
-      - redis
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxclients", "20000"]
+    volumes:
+      - redis-data:/data
     ports:
       - "6379:6379"
-  frontend:
-    build: ./frontend
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
+    volumes:
+      - ./artifacts:/app/artifacts:ro
     ports:
-      - "5173:5173"
+      - "8000:8000"
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+
+volumes:
+  redis-data:
