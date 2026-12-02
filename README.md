@@ -1,39 +1,61 @@
 # CineSense — Hybrid Deep Learning Movie Recommender with Explainable Ranking
 
-CineSense is a hybrid movie recommendation engine built on the MovieLens 25M dataset and TMDB metadata. It combines collaborative filtering, graph-based re-ranking, and multimodal (text + poster image) embeddings for candidate generation, then explains every recommendation in plain language using an LLM. The system is served through a FastAPI backend with Redis caching and a React dashboard, closing the loop with real-time feedback logging for periodic retraining.
+CineSense is a hybrid movie recommendation engine built on the MovieLens 25M dataset and TMDB metadata.
 
-## Key results
+- **Retrieval:** a two-tower neural model whose item tower fuses SBERT plot embeddings and CLIP poster embeddings. Candidates come from a FAISS HNSW index over all 62K+ movies.
+- **Re-ranking:** LightGCN graph embeddings over a user–item–director–actor–genre graph, combined by a neural re-ranker.
+- **Explanations:** each recommendation is explained by an LLM (Llama 3.1 on Groq), grounded in the user's own history.
+- **Serving:** FastAPI with Redis caching and a React dashboard. Feedback is logged for periodic retraining.
 
-| Metric | Content-based baseline | CineSense (hybrid) |
+## What each piece does
+
+| Capability | Implementation | Measured by |
 |---|---|---|
-| NDCG@10 | 0.20 | 0.40 |
-| Cold-start RMSE (movies with < 10 ratings) | — | 20% lower than collaborative-only |
-| Retrieval latency, p95 | 300 ms (brute-force cosine) | 45 ms (FAISS HNSW) |
-| Recall@10, ANN vs. exact search | — | 97% |
-| Sustained concurrent inference throughput | — | 5,000+ requests |
+| Two-tower retrieval + LightGCN re-ranking on ML-25M, improving NDCG@10 | `src/models/two_tower.py`, `src/models/lightgcn.py`, `src/models/ranker.py`, `src/recommender.py` | `src/evaluation/offline_eval.py`: content baseline vs. two-tower vs. +LightGCN vs. full hybrid |
+| SBERT + CLIP fused multimodal item representations for cold start | `src/features/{text,image}_embeddings.py`, `src/features/multimodal.py`, gated fusion in `two_tower.py`, hybrid MF in `matrix_factorization.py` | `artifacts/reports/cold_start.json`: RMSE on movies with < 10 training ratings, collaborative-only vs. multimodal |
+| FAISS HNSW over 62K+ item embeddings | `src/retrieval/faiss_index.py` | `src/evaluation/benchmark_latency.py`: p50/p95/p99 vs. brute-force cosine and recall@10 vs. exact search, with an efSearch sweep |
+| LLM explanation layer (Llama 3.1 / Groq) behind FastAPI + Redis at 5K+ concurrency | `src/explain/`, `src/serving/` | `src/evaluation/load_test.py`: 5,000 concurrent connections, throughput, p95, error rate |
 
-Full methodology in [Evaluation](#evaluation-methodology) below.
+All results are written to `artifacts/reports/*.json`. `make evaluate` renders them into **[docs/evaluation_report.md](docs/evaluation_report.md)**.
+
+### Validation run (synthetic data at ML-25M catalogue size)
+
+The repo includes a synthetic data generator in MovieLens format. The run below used 62,423 movies and 8,000 users on a 4-vCPU machine, with the load generator on the same machine. It validates the retrieval and serving numbers, which depend on catalogue size and hardware rather than on rating semantics. NDCG and RMSE must be measured on the real ML-25M data with `make data train evaluate`.
+
+| Check | Result |
+|---|---|
+| Retrieval p95, brute-force cosine → HNSW (efSearch=200, top-200, seen items filtered) | 2.01 ms → 0.34 ms (**−83%**) |
+| HNSW recall@10 vs. exact search | **99.2%** |
+| Load test: 5,000 concurrent connections, 100K requests, explanations on | **0 errors**, 2,670 req/s with a cold cache, 3,860 req/s with a warm cache |
+| Server-side handler latency under load | p50 0.7 ms, p95 1–3 ms |
 
 ## Architecture
 
 ```
-MovieLens 25M + TMDB metadata
+MovieLens 25M + TMDB (overview, poster, cast, director)
             |
             v
-Text (SBERT) & image (CLIP) embeddings  +  user-item-actor-director graph
+SBERT text (384-d) + CLIP poster (512-d) + genres ──> fused multimodal item vectors
+User-item + item-director/actor/genre graph
             |
             v
-Candidate generation (two-tower + FAISS ANN)  +  Re-ranking (LightGCN + neural ranker)
+Two-tower retrieval (gated multimodal item tower, history-pooled user tower)
+   └─> FAISS HNSW top-200 (seen items filtered inside the graph search)
             |
             v
-Explainability layer (LLM-generated recommendation reasons via RAG)
+Re-ranking: LightGCN score + content sim + genre affinity + popularity + quality ──> neural listwise ranker
             |
             v
-Serving layer (FastAPI + Redis cache + FAISS index)
+Explainability: RAG evidence from the user's own history ──> Llama 3.1 8B on Groq (JSON mode), template fallback
             |
             v
-Frontend (React) --- interaction logs feed back into periodic retraining
+FastAPI (thread-pooled numpy/FAISS, single-flight) + Redis (responses, explanations, feedback stream)
+            |
+            v
+React dashboard ── like/dislike feedback ──> Redis stream ──> export_feedback ──> retraining
 ```
+
+More detail on the design decisions is in [docs/architecture.md](docs/architecture.md).
 
 ## Tech stack
 
@@ -41,112 +63,58 @@ Frontend (React) --- interaction logs feed back into periodic retraining
 |---|---|
 | Data | MovieLens 25M, TMDB API, pandas, pyarrow, requests |
 | Embeddings | sentence-transformers (`all-MiniLM-L6-v2`), CLIP (`openai/clip-vit-base-patch32`), Hugging Face `transformers` |
-| Graph & ranking | PyTorch, LightGCN, NetworkX |
-| Retrieval | FAISS (HNSW index) |
-| Explainability / LLM | LangChain, Groq API, Llama 3.1 8B Instant |
-| Serving | FastAPI, Uvicorn, Redis, Pydantic |
-| Frontend | React, Vite, Axios |
-| Infra & testing | Docker, docker-compose, Pytest |
+| Models | PyTorch: two-tower (in-batch softmax + logQ), LightGCN (BPR), biased MF, listwise neural ranker; scipy.sparse graph |
+| Retrieval | FAISS `IndexHNSWFlat` (M=32, efConstruction=200) |
+| Explainability / LLM | Groq API (OpenAI-compatible), Llama 3.1 8B Instant, httpx |
+| Serving | FastAPI, Uvicorn, Redis (`redis.asyncio`), Pydantic v2 |
+| Frontend | React 18, Vite, Axios |
+| Infra & testing | Docker, docker compose, GitHub Actions, Pytest, aiohttp load generator |
 
 ## Project structure
 
 ```
 cinesense/
-├── README.md
-├── requirements.txt
-├── .gitignore
-├── .env.example
-├── Dockerfile
-├── docker-compose.yml
-│
-├── data/
-│   ├── raw/                        # MovieLens 25M + TMDB dumps (gitignored)
-│   ├── processed/                  # cleaned parquet tables
-│   └── external/                   # cached TMDB posters and plot text
-│
-├── notebooks/
-│   ├── 01_eda.ipynb
-│   ├── 02_baseline_content_based.ipynb
-│   ├── 03_collaborative_filtering.ipynb
-│   ├── 04_embedding_analysis.ipynb
-│   └── 05_evaluation_report.ipynb
-│
 ├── src/
-│   ├── config.py                   # central paths, hyperparameters, env vars
-│   │
+│   ├── config.py                   # paths, hyperparameters, env vars (CINESENSE_HOME redirects data/artifacts)
+│   ├── pipeline.py                 # end-to-end orchestrator (real or --synthetic data)
+│   ├── recommender.py              # shared inference: retrieve -> features -> rank (used by eval AND the API)
+│   ├── utils.py
 │   ├── data/
 │   │   ├── download.py             # fetch + unzip MovieLens 25M
-│   │   ├── tmdb_client.py          # TMDB API wrapper (posters, plot text, cast)
-│   │   └── preprocess.py           # clean, filter, merge into processed tables
-│   │
+│   │   ├── preprocess.py           # clean, filter sparse users/items
+│   │   ├── tmdb_client.py          # TMDB overview, poster, cast, director (cached, resumable)
+│   │   ├── split.py                # items table + chronological train/val/test split per user
+│   │   ├── loaders.py
+│   │   └── synthetic.py            # MovieLens-format synthetic data for offline runs & CI
 │   ├── features/
-│   │   ├── text_embeddings.py      # SBERT plot embeddings
-│   │   ├── image_embeddings.py     # CLIP poster embeddings
-│   │   └── graph_builder.py        # user-item-actor-director interaction graph
-│   │
+│   │   ├── text_embeddings.py      # SBERT plot/metadata embeddings
+│   │   ├── image_embeddings.py     # CLIP poster embeddings (+ caption fallback)
+│   │   ├── multimodal.py           # SBERT + CLIP + genre fusion
+│   │   └── graph_builder.py        # user-item-actor-director-genre graph
 │   ├── models/
 │   │   ├── content_based_baseline.py
-│   │   ├── matrix_factorization.py # ALS / BPR baseline
-│   │   ├── two_tower.py            # neural retrieval model
-│   │   ├── lightgcn.py             # graph-based re-ranking
-│   │   └── ranker.py               # final neural re-ranker
-│   │
-│   ├── retrieval/
-│   │   └── faiss_index.py          # build + query the HNSW index
-│   │
-│   ├── explain/
-│   │   ├── prompt_templates.py
-│   │   └── llm_explainer.py        # RAG-style explanation generation
-│   │
-│   ├── serving/
-│   │   ├── main.py                 # FastAPI app entrypoint
-│   │   ├── cache.py                # Redis wrapper
-│   │   ├── schemas.py              # Pydantic request/response models
-│   │   └── dependencies.py
-│   │
-│   └── evaluation/
-│       ├── metrics.py              # NDCG, RMSE, recall, coverage, diversity
-│       └── benchmark_latency.py
-│
-├── frontend/
-│   ├── package.json
-│   ├── public/
-│   │   └── index.html
-│   └── src/
-│       ├── App.jsx
-│       ├── index.jsx
-│       ├── api/client.js
-│       └── components/
-│           ├── SearchBar.jsx
-│           ├── RecommendationCard.jsx
-│           ├── FeedbackButtons.jsx
-│           └── MetricsPanel.jsx
-│
-├── tests/
-│   ├── test_preprocess.py
-│   ├── test_embeddings.py
-│   ├── test_faiss_index.py
-│   ├── test_metrics.py
-│   └── test_api.py
-│
-├── scripts/
-│   ├── build_dataset.sh
-│   ├── train_pipeline.sh
-│   ├── build_index.sh
-│   └── run_evaluation.sh
-│
-└── docs/
-    ├── architecture.md
-    └── evaluation_report.md
+│   │   ├── matrix_factorization.py # collaborative-only vs. multimodal MF + cold-start report
+│   │   ├── two_tower.py            # neural retrieval with gated multimodal fusion
+│   │   ├── lightgcn.py             # graph re-ranking embeddings
+│   │   └── ranker.py               # listwise neural re-ranker
+│   ├── retrieval/faiss_index.py    # HNSW build / search with seen-item filtering
+│   ├── explain/                    # RAG evidence + Groq/Llama explanations
+│   ├── serving/                    # FastAPI app, Redis cache, schemas, feedback export
+│   └── evaluation/                 # metrics, offline eval, latency benchmark, load test, report
+├── frontend/                       # React + Vite dashboard
+├── notebooks/                      # EDA, baselines, CF/cold start, embeddings, evaluation
+├── tests/                          # unit + end-to-end (synthetic pipeline, API, LLM mock)
+├── scripts/                        # build_dataset / train_pipeline / build_index / run_evaluation
+├── docs/                           # architecture + generated evaluation report
+├── Dockerfile, docker-compose.yml, Makefile, .github/workflows/ci.yml
 ```
 
 ## Getting started
 
 ### Prerequisites
-- Python 3.10+
-- Node.js 18+
-- Redis 7+
-- A TMDB API key and a Groq API key
+- Python 3.10+ (3.11 recommended), Node.js 18+, Redis 7+ (or Docker)
+- A TMDB API key (metadata and posters) and a Groq API key (LLM explanations; optional, since a template fallback is built in)
+- About 8 GB RAM for the full ML-25M pipeline. A GPU speeds up CLIP and LightGCN but is not required.
 
 ### Installation
 
@@ -158,95 +126,103 @@ pip install -r requirements.txt
 cp .env.example .env   # fill in TMDB_API_KEY and GROQ_API_KEY
 ```
 
-### Build the dataset
+### Two-minute demo (no downloads)
+
+The demo runs the whole pipeline on synthetic MovieLens-format data, then serves it:
 
 ```bash
-python -m src.data.download
-python -m src.data.preprocess
+make demo          # API on http://localhost:8000  (docs at /docs)
+make frontend      # in another terminal -> http://localhost:5173
 ```
 
-### Train the models
+### Full ML-25M pipeline
 
 ```bash
-python -m src.models.matrix_factorization
-python -m src.features.text_embeddings
-python -m src.features.image_embeddings
-python -m src.models.two_tower
-python -m src.models.lightgcn
-python -m src.retrieval.faiss_index --build
+make data          # download, preprocess, TMDB metadata, chronological split
+make train         # SBERT, CLIP, fusion, MF, two-tower, LightGCN, FAISS, ranker
+make evaluate      # NDCG@10 table, cold-start RMSE, latency benchmark -> docs/evaluation_report.md
 ```
 
-### Run the API
+For a quicker first run, sample users with `python -m src.data.split --sample-users 20000`. To cap LightGCN training on CPU, set `LIGHTGCN_EPOCHS=5 LIGHTGCN_STEPS=300 make train`.
+
+### Serve
 
 ```bash
-uvicorn src.serving.main:app --reload --port 8000
-```
-
-### Run the frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
+make redis         # or any Redis 7 on localhost:6379
+make serve         # uvicorn, 4 workers
+make frontend
+make load-test     # 5,000 concurrent connections; adds results to the report
 ```
 
 ### Or run everything with Docker
 
+The API image is torch-free and mounts `./artifacts` read-only.
+
 ```bash
-docker-compose up --build
+docker compose up --build
+```
+
+### Retraining loop
+
+```bash
+make retrain       # export feedback from Redis -> fold into ratings -> retrain
 ```
 
 ## API reference
+
+Interactive docs are served at `http://localhost:8000/docs`.
 
 ### `POST /recommendations`
 
 Request:
 ```json
-{ "user_id": 4213, "top_k": 10 }
+{ "user_id": 4213, "top_k": 10, "explain": true }
 ```
+New users can pass seed movies instead: `{ "liked_movie_ids": [858, 1221], "top_k": 10 }`.
 
 Response:
 ```json
 {
   "user_id": 4213,
+  "strategy": "hybrid",
   "recommendations": [
     {
-      "movie_id": 858,
-      "title": "The Godfather",
-      "score": 0.94,
-      "explanation": "Because you rated The Departed 5 stars and both share the same director style and crime-drama tone."
+      "movie_id": 858, "title": "Godfather, The (1972)", "rank": 1, "score": 5.96,
+      "genres": ["Crime", "Drama"], "director": "Francis Ford Coppola",
+      "poster_url": "https://image.tmdb.org/t/p/w342/....jpg",
+      "explanation": "Because you rated The Departed 5★ and loved its crime-drama tone, this Coppola classic fits right in.",
+      "signals": { "tt_score": 0.70, "gcn_score": 4.22, "content_sim": 0.47, "genre_affinity": 0.15 }
     }
-  ]
+  ],
+  "explanation_source": "llm",
+  "cached": false,
+  "latency_ms": 12.4
 }
 ```
 
 ### `POST /feedback`
 
-Request:
 ```json
 { "user_id": 4213, "movie_id": 858, "feedback": "like" }
 ```
+Feedback is appended to a Redis stream for the next retraining cycle, and the user's cached recommendations are invalidated.
 
-Logs the interaction for the next retraining cycle.
+### Other endpoints
+`GET /movies/search?q=`, `GET /movies/{movie_id}`, `GET /users/{user_id}/history`, `GET /metrics` (offline report plus live latency and cache stats), `GET /health`.
 
 ## Evaluation methodology
 
-- Chronological 80/20 train/test split per user
-- Metrics: NDCG@10, Recall@10, RMSE, catalog coverage, intra-list diversity
-- Latency and throughput measured with `scripts/run_evaluation.sh` under simulated concurrent load
+- **Split:** chronological per user. Each user's last 20% of ratings are the test set, and the last 10% of the remainder is validation (used for ranker training and early stopping). No future interactions leak into training.
+- **Ranking:** relevance means a test rating of 4 or higher. Already-seen movies are excluded. Metrics are NDCG@k, Recall@k, HitRate@k, MRR, catalogue coverage and intra-list diversity, on up to 10K sampled test users. Every model is scored with the same code path the API uses.
+- **Cold start:** RMSE on test ratings of movies with fewer than 10 training ratings, comparing collaborative-only biased MF with MF whose item factors include the fused SBERT + CLIP vector.
+- **Latency:** single query on a single thread, top-200 with seen items filtered. Brute-force exact cosine is compared against HNSW across efSearch values, along with ANN recall@10 against exact search.
+- **Load:** an `aiohttp` generator holds 5,000 concurrent connections against the API (4 uvicorn workers plus Redis) and records throughput, p50/p95/p99 latency and error rate.
 
-## Development timeline
+## Testing
 
-| Week | Focus |
-|---|---|
-| 1 | Data ingestion (MovieLens 25M + TMDB), cleaning, EDA, content-based baseline |
-| 2 | Collaborative filtering: matrix factorization and neural CF |
-| 3 | Multimodal embeddings: SBERT plot text + CLIP posters, cold-start handling |
-| 4 | Graph construction and LightGCN re-ranking |
-| 5 | Two-tower retrieval model + FAISS HNSW indexing and latency benchmarking |
-| 6 | LLM explanation layer (LangChain + Groq + Llama 3.1) |
-| 7 | FastAPI + Redis serving layer, full offline evaluation suite, tests |
-| 8 | React dashboard, feedback loop wiring, Docker packaging, final docs |
+```bash
+make test    # 32 tests; runs the full pipeline on synthetic data, exercises the API, single-flight caching and LLM mock/fallback
+```
 
 ## Roadmap
 
