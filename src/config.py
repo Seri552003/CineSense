@@ -107,6 +107,10 @@ MF_EPOCHS = int(os.getenv("MF_EPOCHS", 8))
 MF_BATCH_SIZE = 8192
 MF_LR = 3e-3
 MF_REG = 0.02
+# Hybrid MF: an item's ID embedding gets weight n/(n+K) by train-rating count n, and its content
+# embedding gets the remaining 1 - n/(n+K). Chosen on validation RMSE (ML-25M sweep).
+MF_SHRINK_K = 20.0
+MF_CONVEX_BLEND = True
 
 RANKER_HIDDEN = (64, 32)
 RANKER_EPOCHS = int(os.getenv("RANKER_EPOCHS", 15))

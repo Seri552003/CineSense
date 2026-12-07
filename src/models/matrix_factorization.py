@@ -25,7 +25,7 @@ import torch
 from torch import nn
 
 from src.config import (COLD_START_THRESHOLD, EMBEDDING_DIR, MF_BATCH_SIZE, MF_EMBED_DIM, MF_EPOCHS, MF_LR,
-                        MF_REG, MODEL_DIR, RANDOM_SEED, REPORTS_DIR)
+                        MF_CONVEX_BLEND, MF_REG, MF_SHRINK_K, MODEL_DIR, RANDOM_SEED, REPORTS_DIR)
 from src.data.loaders import item_statistics, load_dataset
 from src.evaluation.metrics import mae, rmse
 from src.utils import get_logger, save_json, set_seed
@@ -155,7 +155,8 @@ def main(epochs: int = MF_EPOCHS) -> dict:
     train_counts, _ = item_statistics(ds.train, ds.n_items)
 
     cf = train_mf(ds.train, ds.val, ds.n_users, ds.n_items, content=None, epochs=epochs)
-    hybrid = train_mf(ds.train, ds.val, ds.n_users, ds.n_items, content=content, epochs=epochs)
+    hybrid = train_mf(ds.train, ds.val, ds.n_users, ds.n_items, content=content, epochs=epochs,
+                      shrink_k=MF_SHRINK_K, convex=MF_CONVEX_BLEND)
     torch.save(cf.state_dict(), MODEL_DIR / "mf_cf.pt")
     torch.save(hybrid.state_dict(), MODEL_DIR / "mf_hybrid.pt")
 
