@@ -35,7 +35,7 @@ logger = get_logger(__name__)
 
 class BiasedMF(nn.Module):
     def __init__(self, n_users: int, n_items: int, dim: int = MF_EMBED_DIM, global_mean: float = 3.5,
-                 content: np.ndarray | None = None, id_dropout: float = 0.25):
+                 content: np.ndarray | None = None, id_dropout: float = 0.25, shrink_k: float = 0.0):
         super().__init__()
         self.mu = global_mean
         self.user_emb = nn.Embedding(n_users, dim)
@@ -54,11 +54,18 @@ class BiasedMF(nn.Module):
             self.content_bias = nn.Linear(content.shape[1], 1)
         # items seen during training; unseen items fall back to content (hybrid) or biases (cf)
         self.register_buffer("warm", torch.zeros(n_items, dtype=torch.bool))
+        # train-rating count per item: the hybrid weights an item's own ID factors by n / (n + k),
+        # so rarely-rated movies lean on their multimodal content and popular ones on their history
+        self.register_buffer("item_count", torch.zeros(n_items, dtype=torch.float32))
+        self.shrink_k = shrink_k
 
     def forward(self, u: torch.Tensor, i: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         p = self.user_emb(u)
         q_id, b_id = self.item_emb(i), self.item_bias(i).squeeze(-1)
         use_id = self.warm[i].float()
+        if self.hybrid and self.shrink_k > 0:
+            n = self.item_count[i]
+            use_id = use_id * n / (n + self.shrink_k)
         if self.hybrid and self.training:
             use_id = use_id * (torch.rand_like(use_id) > self.id_dropout).float()
         q, b_i = q_id * use_id[:, None], b_id * use_id
@@ -82,13 +89,16 @@ class BiasedMF(nn.Module):
 
 def train_mf(train, val, n_users: int, n_items: int, content: np.ndarray | None = None,
              epochs: int = MF_EPOCHS, batch_size: int = MF_BATCH_SIZE, lr: float = MF_LR,
-             reg: float = MF_REG, seed: int = RANDOM_SEED) -> BiasedMF:
+             reg: float = MF_REG, seed: int = RANDOM_SEED, shrink_k: float = 0.0,
+             id_dropout: float = 0.25) -> BiasedMF:
     set_seed(seed)
     u = torch.as_tensor(train["uidx"].to_numpy(np.int64))
     i = torch.as_tensor(train["iidx"].to_numpy(np.int64))
     r = torch.as_tensor(train["rating"].to_numpy(np.float32))
-    model = BiasedMF(n_users, n_items, global_mean=float(r.mean()), content=content)
+    model = BiasedMF(n_users, n_items, global_mean=float(r.mean()), content=content,
+                     id_dropout=id_dropout, shrink_k=shrink_k)
     model.warm[i.unique()] = True
+    model.item_count += torch.bincount(i, minlength=n_items).float()
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     name = "hybrid" if content is not None else "cf"
 
