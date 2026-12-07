@@ -61,6 +61,12 @@ def caption(row) -> str:
     return f"a movie poster for {row.clean_title}, a {genres} film"
 
 
+def _features(out):
+    """transformers <5 returns the projected embedding as a tensor; >=5 returns an output
+    object whose ``pooler_output`` holds the projected embedding."""
+    return out if hasattr(out, "cpu") else out.pooler_output
+
+
 def encode_clip(items: pd.DataFrame, batch_size: int = 64) -> tuple[np.ndarray, np.ndarray]:
     import torch
     from PIL import Image
@@ -87,7 +93,7 @@ def encode_clip(items: pd.DataFrame, batch_size: int = 64) -> tuple[np.ndarray, 
         if not images:
             continue
         with torch.no_grad():
-            feats = model.get_image_features(**proc(images=images, return_tensors="pt").to(device))
+            feats = _features(model.get_image_features(**proc(images=images, return_tensors="pt").to(device)))
         emb[keep] = feats.cpu().numpy()
         source[keep] = 1
 
@@ -97,7 +103,7 @@ def encode_clip(items: pd.DataFrame, batch_size: int = 64) -> tuple[np.ndarray, 
         caps = [caption(items.iloc[i]) for i in idx]
         with torch.no_grad():
             inputs = proc(text=caps, return_tensors="pt", padding=True, truncation=True).to(device)
-            feats = model.get_text_features(**inputs)
+            feats = _features(model.get_text_features(**inputs))
         emb[idx] = feats.cpu().numpy()
         source[idx] = 2
 
