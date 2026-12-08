@@ -31,9 +31,13 @@ def summarize() -> dict:
     lat = load_json(REPORTS_DIR / "latency.json", {})
     load = load_json(REPORTS_DIR / "load_test.json", {})
     models = off.get("models", {})
+    ndcg = {k: v.get("ndcg@10") for k, v in models.items()}
+    tt, full = ndcg.get("two_tower"), ndcg.get("cinesense_hybrid")
     return {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-        "ndcg@10": {k: v.get("ndcg@10") for k, v in models.items()},
+        "ndcg@10": ndcg,
+        # Headline lift: the full hybrid (two-tower + LightGCN re-ranker) over two-tower retrieval alone.
+        "ndcg@10_lift_vs_two_tower": (full / tt - 1) if tt and full is not None else None,
         "ndcg@10_lift_vs_content": off.get("ndcg@10_lift_vs_content"),
         "cold_start_rmse": {"cf": cold.get("cf", {}).get("rmse_cold"), "multimodal": cold.get("hybrid", {}).get("rmse_cold"),
                             "reduction": cold.get("cold_rmse_reduction")},
@@ -57,7 +61,7 @@ def render_markdown(s: dict) -> str:
            f"_Generated {s['generated_at']} by `python -m src.evaluation.report` from `artifacts/reports/*.json`._", ""]
 
     out += ["## Headline numbers", "", "| Claim | Measured |", "|---|---|",
-            f"| NDCG@10 lift, hybrid vs. content baseline | {_pct(s['ndcg@10_lift_vs_content'])} |",
+            f"| NDCG@10 lift, full hybrid vs. two-tower retrieval alone | {_pct(s['ndcg@10_lift_vs_two_tower'])} |",
             f"| Cold-start RMSE reduction (items < {cold.get('threshold', 10)} train ratings) | {_pct(s['cold_start_rmse']['reduction'])} |",
             f"| Retrieval p95 latency reduction, HNSW vs. brute force | {_pct(s['retrieval_latency']['p95_reduction'])} |",
             f"| HNSW recall@10 vs. exact search | {_pct(s['retrieval_latency']['hnsw_recall@10'])} |",

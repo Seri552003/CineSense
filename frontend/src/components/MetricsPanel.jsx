@@ -31,12 +31,12 @@ export default function MetricsPanel({ metrics }) {
       </div>
       <p className="muted small">NDCG@10 on the chronological test split</p>
       <dl className="stats">
-        <dt>NDCG@10 lift vs content</dt><dd>{pct(off["ndcg@10_lift_vs_content"])}</dd>
+        <dt>NDCG@10 vs two-tower</dt><dd>{off["ndcg@10_lift_vs_two_tower"] == null ? "–" : `+${pct(off["ndcg@10_lift_vs_two_tower"])}`}</dd>
         <dt>Cold-start RMSE ↓</dt><dd>{pct(off.cold_start_rmse?.reduction)}</dd>
         <dt>HNSW p95 latency ↓</dt><dd>{pct(off.retrieval_latency?.p95_reduction)}</dd>
         <dt>HNSW recall@10</dt><dd>{pct(off.retrieval_latency?.["hnsw_recall@10"])}</dd>
         <dt>Load test</dt>
-        <dd>{off.load_test?.concurrency ? `${off.load_test.concurrency} conc · ${Math.round(off.load_test.throughput_rps)} rps` : "–"}</dd>
+        <dd>{off.load_test?.concurrency ? `${off.load_test.concurrency.toLocaleString()} conc · ${pct(off.load_test.error_rate)} errors` : "–"}</dd>
       </dl>
       <h3>Live (this API worker)</h3>
       <dl className="stats">
