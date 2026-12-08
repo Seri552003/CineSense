@@ -14,9 +14,11 @@ services:
 
   api:
     build: .
+    restart: unless-stopped
     environment:
       REDIS_URL: redis://redis:6379/0
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama-3.1-8b-instant}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
       SERVING_MMAP: ${SERVING_MMAP:-0}  # load arrays into RAM: bind-mounted host folders are slow on Docker Desktop
     volumes:

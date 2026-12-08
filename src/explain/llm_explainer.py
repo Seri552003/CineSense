@@ -12,7 +12,9 @@ and a timeout. Any failure (no key, timeout, bad JSON, rate limit) falls back
 to the deterministic template. Under load the explainer sheds instead of
 queueing: if every LLM slot is busy, or the provider rate-limited us recently
 (HTTP 429 opens a short cool-down), the request gets the template straight
-away, so a slow or throttled LLM can never stall the API.
+away, so a slow or throttled LLM can never stall the API. A configuration
+error (401/403/404: bad key or unknown model) pauses the LLM for longer and is
+logged once, instead of failing on every request.
 LLM explanations are cached in Redis per (user, movie).
 """
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 
 import httpx
@@ -32,6 +35,9 @@ from src.recommender import HybridRecommender, Recommendation, UserProfile
 from src.utils import get_logger
 
 logger = get_logger(__name__)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs every request at INFO
+
+CONFIG_ERROR_COOLDOWN_SECONDS = 300
 
 
 class Explainer:
@@ -57,6 +63,14 @@ class Explainer:
         except ValueError:
             wait = 10.0
         self._cooldown_until = time.monotonic() + min(max(wait, 1.0), 60.0)
+
+    def _config_error(self, resp: httpx.Response) -> None:
+        in_cooldown = time.monotonic() < self._cooldown_until
+        self._cooldown_until = time.monotonic() + CONFIG_ERROR_COOLDOWN_SECONDS
+        if not in_cooldown:
+            logger.error("LLM returned HTTP %d (check GROQ_API_KEY and LLM_MODEL_NAME=%r): %s - using templates "
+                         "for the next %d s", resp.status_code, self.model, resp.text[:200],
+                         CONFIG_ERROR_COOLDOWN_SECONDS)
 
     async def aclose(self) -> None:
         if self._client is not None:
@@ -138,9 +152,13 @@ class Explainer:
             generated = await self._call_llm(profile, evidence)
         except httpx.HTTPStatusError as exc:
             self.stats["llm_failures"] += 1
-            if exc.response.status_code == 429:
+            code = exc.response.status_code
+            if code == 429:
                 self._rate_limited(exc.response)
-            logger.warning("LLM explanation failed (HTTP %d) - using template", exc.response.status_code)
+            elif code in (401, 403, 404):
+                self._config_error(exc.response)
+                return fallback, "template"
+            logger.warning("LLM explanation failed (HTTP %d) - using template", code)
             return fallback, "template"
         except (httpx.HTTPError, asyncio.TimeoutError, json.JSONDecodeError, KeyError, ValueError, TypeError) as exc:
             self.stats["llm_failures"] += 1

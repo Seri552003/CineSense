@@ -178,3 +178,21 @@ def test_saturated_llm_sheds_instead_of_queueing(rec):
     out, source = asyncio.run(go())
     assert source == "template" and all(out.values()) and exp.stats["shed"] == 1
     assert exp.stats["llm_calls"] == 0
+
+
+def test_unknown_model_pauses_llm_after_one_call(rec):
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(404, json={"error": {"message": "model not found"}})
+
+    exp = _explainer(rec, handler)
+    recs, prof = rec.recommend(0, k=3)
+
+    async def go():
+        return [await exp.explain(prof, recs) for _ in range(5)]
+
+    results = asyncio.run(go())
+    assert all(src == "template" and all(out.values()) for out, src in results)
+    assert calls["n"] == 1 and exp.stats["shed"] == 4
