@@ -1,12 +1,12 @@
 # CineSense evaluation report
 
-_Generated 2026-12-08T19:19:38+00:00 by `python -m src.evaluation.report` from `artifacts/reports/*.json`._
+_Generated 2026-12-08T19:33:24+00:00 by `python -m src.evaluation.report` from `artifacts/reports/*.json`._
 
 ## Headline numbers
 
 | Claim | Measured |
 |---|---|
-| NDCG@10 lift, hybrid vs. content baseline | 2377.1% |
+| NDCG@10 lift, full hybrid vs. two-tower retrieval alone | 20.0% |
 | Cold-start RMSE reduction (items < 10 train ratings) | 6.6% |
 | Retrieval p95 latency reduction, HNSW vs. brute force | 77.9% |
 | HNSW recall@10 vs. exact search | 99.1% |
