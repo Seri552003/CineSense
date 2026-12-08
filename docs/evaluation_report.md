@@ -1,39 +1,54 @@
 # CineSense evaluation report
 
-This file is **generated**. After training on MovieLens 25M, run:
+_Generated 2026-12-07T23:46:40+00:00 by `python -m src.evaluation.report` from `artifacts/reports/*.json`._
 
-```bash
-make evaluate      # offline_eval + benchmark_latency + report
-make load-test     # with the API running; appends the load-test section
-```
+## Headline numbers
 
-`python -m src.evaluation.report` collects `artifacts/reports/*.json` into this page, covering:
+| Claim | Measured |
+|---|---|
+| NDCG@10 lift, hybrid vs. content baseline | 2377.1% |
+| Cold-start RMSE reduction (items < 10 train ratings) | 6.6% |
+| Retrieval p95 latency reduction, HNSW vs. brute force | 77.9% |
+| HNSW recall@10 vs. exact search | 99.1% |
+| Items indexed | 62423 |
+| Concurrent connections sustained (error rate) | n/a (n/a) |
 
-- NDCG@k, Recall@k and HitRate@k for popularity, the content baseline, two-tower, two-tower + LightGCN and the full hybrid
-- cold-start RMSE
-- retrieval latency (brute force vs. HNSW across an efSearch sweep)
-- load-test throughput and latency
+## Ranking quality (test split)
 
-It also writes `artifacts/serving/metrics.json`, which the dashboard reads.
+10000 sampled test users; relevance = test rating >= 4.0; train+val history excluded.
 
-## Validation run (synthetic data, 62,423 movies × 8,000 users, 4 vCPU)
+| Model | NDCG@10 | Recall@10 | HitRate@10 | MRR@10 | Coverage@10 | Diversity@10 |
+|---|---|---|---|---|---|---|
+| popularity | 0.0558 | 0.0622 | 0.2665 | 0.1063 | 0.003 | 0.868 |
+| content_baseline | 0.0052 | 0.0053 | 0.0293 | 0.0123 | 0.441 | 0.702 |
+| two_tower | 0.1079 | 0.1187 | 0.4497 | 0.2022 | 0.043 | 0.897 |
+| two_tower+lightgcn | 0.1011 | 0.1141 | 0.4207 | 0.1804 | 0.021 | 0.901 |
+| cinesense_hybrid | 0.1294 | 0.1405 | 0.5024 | 0.2400 | 0.039 | 0.886 |
 
-These numbers come from the synthetic MovieLens-format generator. They validate the retrieval and serving stack at the real catalogue size. They are not ML-25M ranking-quality results.
+### Ranker hold-out (validation lists, within the 200 candidates)
 
-### Retrieval latency (single query, single thread, top-200, seen items filtered)
+| Scorer | NDCG@10 |
+|---|---|
+| two_tower | 0.1162 |
+| two_tower+lightgcn | 0.1054 |
+| ranker | 0.1359 |
 
-| Method | p50 ms | p95 ms | recall@10 vs. exact |
+## Cold-start rating prediction
+
+4926707 test ratings, 86876 on cold items, 5736 on items never seen in training.
+
+| Model | RMSE (all) | RMSE (cold) | RMSE (unseen) |
 |---|---|---|---|
-| Brute-force cosine | 0.586 | 2.013 | 100% |
-| HNSW efSearch=200 | 0.232 | 0.343 | 99.2% |
-| HNSW efSearch=256 | 0.303 | 0.430 | 99.5% |
-| HNSW efSearch=512 | 0.656 | 0.915 | 99.8% |
+| Collaborative-only MF | 0.8128 | 0.9783 | 0.9704 |
+| MF + SBERT/CLIP multimodal | 0.8098 | 0.9138 | 0.9026 |
 
-### Load test: 5,000 concurrent connections, 100,000 requests, explanations on
+## Retrieval latency (single query, single thread)
 
-The load generator ran on the same 4 vCPUs as the API, so client-observed latency is dominated by CPU queueing. Server-side handler latency was p50 0.7 ms and p95 1–3 ms.
+62423 items x 128-d, top-200, 2000 queries.
 
-| Cache state | Throughput | p50 | p95 | Errors |
+| Method | p50 ms | p95 ms | p99 ms | recall@10 vs exact |
 |---|---|---|---|---|
-| Cold start (89% hits by the end of the run) | 2,672 req/s | 1.37 s | 4.86 s | 0 |
-| Warm | 3,860 req/s | 0.87 s | 3.54 s | 0 |
+| Brute-force cosine | 1.748 | 2.317 | 2.568 | 100% |
+| HNSW efSearch=200 | 0.295 | 0.512 | 0.605 | 99.1% |
+| HNSW efSearch=256 | 0.351 | 0.512 | 0.655 | 99.4% |
+| HNSW efSearch=512 | 0.820 | 1.000 | 1.167 | 99.9% |
