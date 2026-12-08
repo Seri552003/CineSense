@@ -30,7 +30,7 @@ load-test:          ## 5,000 concurrent connections against a running API
 	$(PY) -m src.evaluation.report
 
 load-test-docker:   ## same load test, run inside the API container (Docker Desktop on Windows/macOS)
-	docker compose exec api python -m src.evaluation.load_test --concurrency 5000 --requests 100000 --explain
+	docker compose exec api python -m src.evaluation.load_test --concurrency 5000 --requests 100000 --explain --processes 2
 	$(PY) -m src.evaluation.report
 
 frontend:

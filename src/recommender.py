@@ -129,21 +129,23 @@ class HybridRecommender:
             history=history, index=load_index(index_path or INDEX_PATH), ranker=ranker,
         )
 
-    def _build_meta(self) -> list[dict]:
-        meta = []
-        for row in self.items.itertuples(index=False):
-            poster = row.poster_path if isinstance(row.poster_path, str) and row.poster_path else None
-            meta.append({
-                "movie_id": int(row.movieId), "title": str(row.title),
-                "year": int(row.year) if pd.notna(row.year) else None,
-                "genres": [str(g) for g in row.genres], "director": row.director or None,
-                "cast": [str(c) for c in list(row.cast)[:5]], "overview": row.overview or "",
-                "poster_url": TMDB_IMAGE_BASE_URL + poster if poster else None,
-            })
-        return meta
+    def _build_meta(self) -> dict[str, np.ndarray]:
+        """Column views over ``items`` (no copies); ``movie`` builds each dict on demand, so we don't keep a
+        second Python object per movie for all 62K titles in every worker."""
+        cols = ("movieId", "title", "year", "genres", "director", "cast", "overview", "poster_path")
+        return {c: self.items[c].to_numpy() for c in cols}
 
     def movie(self, iidx: int) -> dict:
-        return self._meta[iidx]
+        m = self._meta
+        poster, year = m["poster_path"][iidx], m["year"][iidx]
+        poster = poster if isinstance(poster, str) and poster else None
+        return {
+            "movie_id": int(m["movieId"][iidx]), "title": str(m["title"][iidx]),
+            "year": int(year) if pd.notna(year) else None,
+            "genres": [str(g) for g in m["genres"][iidx]], "director": m["director"][iidx] or None,
+            "cast": [str(c) for c in list(m["cast"][iidx])[:5]], "overview": m["overview"][iidx] or "",
+            "poster_url": TMDB_IMAGE_BASE_URL + poster if poster else None,
+        }
 
     def search_movies(self, query: str, limit: int = 10) -> list[dict]:
         q = query.lower().strip()

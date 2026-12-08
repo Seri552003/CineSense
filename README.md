@@ -156,11 +156,14 @@ make load-test     # 5,000 concurrent connections; adds results to the report
 
 ### Or run everything with Docker
 
-The API image is torch-free and mounts `./artifacts` read-only.
+The API image is torch-free and mounts `./artifacts` read-only. On start it copies the serving artifacts onto the container's disk and memory-maps them, so one worker fits in about 0.5–0.8 GB even under 5,000 connections. `WEB_CONCURRENCY` sets the number of workers (default 1).
 
 ```bash
 docker compose up --build
+make load-test-docker   # 5,000 connections from inside the container
 ```
+
+On Windows and macOS, run the load test inside the container (`load-test-docker`). On those platforms Uvicorn's Windows event loop and Docker Desktop's port forwarding can't hold 5,000 connections from the host.
 
 ### Retraining loop
 
