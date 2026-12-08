@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from src.config import (COLD_START_THRESHOLD, EMBEDDING_DIR, FAISS_TOP_K, FINAL_TOP_K, POSITIVE_RATING, SERVING_DIR,
-                        TMDB_IMAGE_BASE_URL)
+                        SERVING_MMAP, TMDB_IMAGE_BASE_URL)
 from src.data.loaders import item_statistics, load_dataset
 from src.utils import UserHistory, get_logger, l2_normalize
 
@@ -110,7 +110,7 @@ class HybridRecommender:
     # ------------------------------------------------------------------ loading
     @classmethod
     def load(cls, serving_dir: Path = SERVING_DIR, index_path: Path | None = None, variant: str = "full",
-             mmap: bool = True) -> "HybridRecommender":
+             mmap: bool = SERVING_MMAP) -> "HybridRecommender":
         from src.retrieval.faiss_index import INDEX_PATH, load_index
 
         mode = "r" if mmap else None

@@ -139,6 +139,9 @@ EXPLANATION_TTL_SECONDS = 60 * 60 * 24
 # Responses whose explanations fell back to the template (LLM busy or rate-limited) are cached
 # only briefly, so the user gets LLM text on a later request.
 DEGRADED_CACHE_TTL_SECONDS = 60
+# Memory-map serving arrays (workers share pages). Set SERVING_MMAP=0 to load them into RAM instead,
+# e.g. in Docker Desktop on Windows/macOS, where page faults on a bind-mounted host folder are slow.
+SERVING_MMAP = os.getenv("SERVING_MMAP", "1") != "0"
 FEEDBACK_STREAM = "cinesense:feedback"
 FEEDBACK_LOG_PATH = DATA_DIR / "feedback" / "feedback.jsonl"
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*").split(",")

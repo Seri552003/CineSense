@@ -1,4 +1,4 @@
-.PHONY: install data train evaluate report serve redis load-test frontend test demo docker retrain clean-demo
+.PHONY: install data train evaluate report serve redis load-test load-test-docker frontend test demo docker retrain clean-demo
 
 PY ?= python
 DEMO_HOME ?= /tmp/cinesense_demo
@@ -27,6 +27,10 @@ serve:              ## API on :8000
 
 load-test:          ## 5,000 concurrent connections against a running API
 	ulimit -n 65535; $(PY) -m src.evaluation.load_test --concurrency 5000 --requests 100000 --explain
+	$(PY) -m src.evaluation.report
+
+load-test-docker:   ## same load test, run inside the API container (Docker Desktop on Windows/macOS)
+	docker compose exec api python -m src.evaluation.load_test --concurrency 5000 --requests 100000 --explain
 	$(PY) -m src.evaluation.report
 
 frontend:

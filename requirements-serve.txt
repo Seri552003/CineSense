@@ -8,4 +8,5 @@ uvicorn[standard]>=0.29
 redis>=5.0
 pydantic>=2.6
 httpx>=0.27
+aiohttp>=3.9            # load-test client (src.evaluation.load_test), run inside the container
 python-dotenv>=1.0
