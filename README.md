@@ -7,6 +7,45 @@ CineSense is a hybrid movie recommendation engine built on the MovieLens 25M dat
 - **Explanations:** each recommendation is explained by an open-weight LLM on Groq (gpt-oss-20b by default; any Groq chat model, e.g. Llama, via `LLM_MODEL_NAME`), grounded in the user's own history.
 - **Serving:** FastAPI with Redis caching and a React dashboard. Feedback is logged for periodic retraining.
 
+![CineSense dashboard: recommendations for MovieLens user 1 with LLM explanations, next to the offline evaluation panel](docs/images/dashboard.webp)
+
+## Results on MovieLens 25M
+
+Measured on the full dataset (162,541 users, 62,423 movies, chronological per-user split) with the commands in [Full ML-25M pipeline](#full-ml-25m-pipeline). Generated report: **[docs/evaluation_report.md](docs/evaluation_report.md)**.
+
+**Ranking** (10,000 test users; relevant = test rating ≥ 4; seen movies excluded)
+
+| Model | NDCG@10 | Recall@10 | HitRate@10 |
+|---|---|---|---|
+| Most popular | 0.0558 | 0.0622 | 0.267 |
+| Content baseline (SBERT + CLIP similarity) | 0.0052 | 0.0053 | 0.029 |
+| Two-tower retrieval | 0.1079 | 0.1187 | 0.450 |
+| Two-tower + LightGCN score | 0.1011 | 0.1141 | 0.421 |
+| **CineSense hybrid** (two-tower → LightGCN-feature neural re-ranker) | **0.1294** | **0.1405** | **0.502** |
+
+The full hybrid improves NDCG@10 by **20%** over two-tower retrieval alone. Adding the raw LightGCN score with a fixed weight hurts slightly, because LightGCN was trained briefly on CPU. The learned re-ranker decides how much to trust it, and that's where the gain comes from.
+
+| Claim | Measured |
+|---|---|
+| Cold-start RMSE, movies with < 10 training ratings | 0.9783 (collaborative MF) → 0.9138 (multimodal MF): **6.6% lower**, with overall RMSE also slightly better |
+| Retrieval p95 latency, brute-force cosine → FAISS HNSW (top-200, seen items filtered) | 2.32 ms → 0.51 ms: **78% lower** |
+| HNSW recall@10 vs. exact search | **99.1%** |
+| Load test: 5,000 concurrent connections, 100,000 requests, LLM explanations on | **0 errors** (100,000/100,000 OK) |
+
+The load test ran on an 8 GB Windows laptop: one Uvicorn worker inside Docker Desktop's 3.5 GB VM, with the load generator in the same container. Under those limits throughput was 221 req/s, so with 5,000 requests always outstanding, each request waited about 23 s in the queue. The test shows the service holds 5,000 concurrent connections without errors, not low latency on that hardware. For throughput on Linux, see the validation run below.
+
+## Dashboard
+
+The React dashboard (`frontend/`) shows, for any MovieLens user id or a few liked movies (cold start):
+
+- the top-k recommendations with TMDB posters and a grounded LLM explanation for each
+- the ranking signals behind each card (two-tower score, LightGCN score)
+- like/dislike buttons that log feedback to Redis and refresh the recommendations
+- the user's recent ratings
+- the offline evaluation results and live serving stats: requests, cache hit ratio, latency, LLM calls
+
+Start it with `docker compose up -d` (or `make frontend` next to a running API) and open http://localhost:5173.
+
 ## What each piece does
 
 | Capability | Implementation | Measured by |
@@ -18,9 +57,9 @@ CineSense is a hybrid movie recommendation engine built on the MovieLens 25M dat
 
 All results are written to `artifacts/reports/*.json`. `make evaluate` renders them into **[docs/evaluation_report.md](docs/evaluation_report.md)**.
 
-### Validation run (synthetic data at ML-25M catalogue size)
+### Validation run (synthetic data at ML-25M catalogue size, 4-vCPU Linux)
 
-The repo includes a synthetic data generator in MovieLens format. The run below used 62,423 movies and 8,000 users on a 4-vCPU machine, with the load generator on the same machine. It validates the retrieval and serving numbers, which depend on catalogue size and hardware rather than on rating semantics. NDCG and RMSE must be measured on the real ML-25M data with `make data train evaluate`.
+The repo includes a synthetic data generator in MovieLens format. This run used 62,423 movies and 8,000 users with 4 Uvicorn workers, with the load generator on the same machine. It checks retrieval and serving on Linux hardware; its NDCG and RMSE aren't meaningful, which is why the ML-25M results above are the ones to cite.
 
 | Check | Result |
 |---|---|
@@ -112,19 +151,21 @@ cinesense/
 ## Getting started
 
 ### Prerequisites
-- Python 3.10+ (3.11 recommended), Node.js 18+, Redis 7+ (or Docker)
+- Python 3.10+ (3.11 recommended), plus Docker (for Redis and the containerised API and dashboard) or Node.js 18+ and Redis 7+
 - A TMDB API key (metadata and posters) and a Groq API key (LLM explanations; optional, since a template fallback is built in)
-- About 8 GB RAM for the full ML-25M pipeline. A GPU speeds up CLIP and LightGCN but is not required.
+- 8 GB RAM is enough for the full ML-25M pipeline, and 16 GB is more comfortable. A GPU speeds up CLIP and LightGCN but is not required. On an 8-core CPU-only laptop, the full pipeline takes most of a day, mostly LightGCN.
 
 ### Installation
 
 ```bash
-git clone https://github.com/<your-username>/cinesense.git
-cd cinesense
-python -m venv .venv && source .venv/bin/activate
+git clone https://github.com/Seri552003/CineSense.git
+cd CineSense
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env   # fill in TMDB_API_KEY and GROQ_API_KEY
+cp .env.example .env   # Windows: copy .env.example .env; then fill in TMDB_API_KEY and GROQ_API_KEY
 ```
+
+On Windows, `make` isn't available, so run the `python -m ...` commands that the Makefile lists, in the same order.
 
 ### Two-minute demo (no downloads)
 
@@ -149,7 +190,7 @@ For a quicker first run, sample users with `python -m src.data.split --sample-us
 
 ```bash
 make redis         # or any Redis 7 on localhost:6379
-make serve         # uvicorn, 4 workers
+make serve         # uvicorn, 4 workers (Linux; on Windows run uvicorn with a single worker)
 make frontend
 make load-test     # 5,000 concurrent connections; adds results to the report
 ```
@@ -219,12 +260,12 @@ Feedback is appended to a Redis stream for the next retraining cycle, and the us
 - **Ranking:** relevance means a test rating of 4 or higher. Already-seen movies are excluded. Metrics are NDCG@k, Recall@k, HitRate@k, MRR, catalogue coverage and intra-list diversity, on up to 10K sampled test users. Every model is scored with the same code path the API uses.
 - **Cold start:** RMSE on test ratings of movies with fewer than 10 training ratings, comparing collaborative-only biased MF with MF whose item factors include the fused SBERT + CLIP vector.
 - **Latency:** single query on a single thread, top-200 with seen items filtered. Brute-force exact cosine is compared against HNSW across efSearch values, along with ANN recall@10 against exact search.
-- **Load:** an `aiohttp` generator holds 5,000 concurrent connections against the API (4 uvicorn workers plus Redis) and records throughput, p50/p95/p99 latency and error rate.
+- **Load:** an `aiohttp` generator holds 5,000 concurrent connections against the API with Redis and records throughput, p50/p95/p99 latency and error rate. Explanations are on. When every LLM slot is busy or the provider rate-limits, the explainer returns the template instead of queueing, so a slow LLM can't stall the API.
 
 ## Testing
 
 ```bash
-make test    # 32 tests; runs the full pipeline on synthetic data, exercises the API, single-flight caching and LLM mock/fallback
+make test    # 35 tests; runs the full pipeline on synthetic data, exercises the API, single-flight caching and LLM mock/fallback
 ```
 
 ## Roadmap
