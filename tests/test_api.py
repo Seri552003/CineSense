@@ -144,3 +144,37 @@ def test_llm_failure_falls_back_to_template(rec):
     out, source = asyncio.run(exp.explain(prof, recs))
     assert source == "template" and len(out) == 3 and all(out.values())
     assert exp.stats["llm_failures"] == 1
+
+
+def test_rate_limit_opens_cooldown_and_sheds(rec):
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(429, headers={"retry-after": "30"}, json={"error": "rate limited"})
+
+    exp = _explainer(rec, handler)
+    recs, prof = rec.recommend(0, k=3)
+
+    async def go():
+        first = await exp.explain(prof, recs)
+        second = await exp.explain(prof, recs)  # inside the cool-down: no LLM call
+        return first, second
+
+    (_, s1), (out2, s2) = asyncio.run(go())
+    assert s1 == s2 == "template" and all(out2.values())
+    assert calls["n"] == 1 and exp.stats["shed"] == 1
+
+
+def test_saturated_llm_sheds_instead_of_queueing(rec):
+    exp = _explainer(rec, lambda request: httpx.Response(500))
+    recs, prof = rec.recommend(0, k=3)
+
+    async def go():
+        for _ in range(exp._sem._value):  # occupy every LLM slot
+            await exp._sem.acquire()
+        return await asyncio.wait_for(exp.explain(prof, recs), timeout=1)
+
+    out, source = asyncio.run(go())
+    assert source == "template" and all(out.values()) and exp.stats["shed"] == 1
+    assert exp.stats["llm_calls"] == 0

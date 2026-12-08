@@ -9,14 +9,18 @@ the ranking signals (collaborative, graph, content scores).
 Generation: one batched call per request to Llama 3.1 8B Instant on Groq's
 OpenAI-compatible endpoint, in JSON mode, bounded by a concurrency semaphore
 and a timeout. Any failure (no key, timeout, bad JSON, rate limit) falls back
-to the deterministic template, so the API never blocks on the LLM.
-Explanations are cached in Redis per (user, movie).
+to the deterministic template. Under load the explainer sheds instead of
+queueing: if every LLM slot is busy, or the provider rate-limited us recently
+(HTTP 429 opens a short cool-down), the request gets the template straight
+away, so a slow or throttled LLM can never stall the API.
+LLM explanations are cached in Redis per (user, movie).
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import httpx
 import numpy as np
@@ -37,11 +41,22 @@ class Explainer:
         self.rec, self.api_key, self.model, self.url, self.timeout = rec, api_key, model, url, timeout
         self._sem = asyncio.Semaphore(max_concurrency)
         self._client = client
-        self.stats = {"llm_calls": 0, "llm_failures": 0, "template": 0}
+        self.stats = {"llm_calls": 0, "llm_failures": 0, "template": 0, "shed": 0}
+        self._cooldown_until = 0.0  # monotonic time until which we skip the LLM after a 429
 
     @property
     def llm_enabled(self) -> bool:
         return bool(self.api_key)
+
+    def _saturated(self) -> bool:
+        return self._sem.locked() or time.monotonic() < self._cooldown_until
+
+    def _rate_limited(self, resp: httpx.Response) -> None:
+        try:
+            wait = float(resp.headers.get("retry-after", 10))
+        except ValueError:
+            wait = 10.0
+        self._cooldown_until = time.monotonic() + min(max(wait, 1.0), 60.0)
 
     async def aclose(self) -> None:
         if self._client is not None:
@@ -116,8 +131,17 @@ class Explainer:
         if not self.llm_enabled or not recs:
             self.stats["template"] += 1
             return fallback, "template"
+        if self._saturated():
+            self.stats["shed"] += 1
+            return fallback, "template"
         try:
             generated = await self._call_llm(profile, evidence)
+        except httpx.HTTPStatusError as exc:
+            self.stats["llm_failures"] += 1
+            if exc.response.status_code == 429:
+                self._rate_limited(exc.response)
+            logger.warning("LLM explanation failed (HTTP %d) - using template", exc.response.status_code)
+            return fallback, "template"
         except (httpx.HTTPError, asyncio.TimeoutError, json.JSONDecodeError, KeyError, ValueError, TypeError) as exc:
             self.stats["llm_failures"] += 1
             logger.warning("LLM explanation failed (%s: %s) - using template", type(exc).__name__, exc)

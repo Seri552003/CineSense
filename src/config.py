@@ -136,6 +136,9 @@ API_HOST = "0.0.0.0"
 API_PORT = 8000
 CACHE_TTL_SECONDS = 60 * 30  # 30 minutes
 EXPLANATION_TTL_SECONDS = 60 * 60 * 24
+# Responses whose explanations fell back to the template (LLM busy or rate-limited) are cached
+# only briefly, so the user gets LLM text on a later request.
+DEGRADED_CACHE_TTL_SECONDS = 60
 FEEDBACK_STREAM = "cinesense:feedback"
 FEEDBACK_LOG_PATH = DATA_DIR / "feedback" / "feedback.jsonl"
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*").split(",")

@@ -31,7 +31,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
-from src.config import CACHE_TTL_SECONDS, CORS_ORIGINS, EXPLANATION_TTL_SECONDS, SERVING_DIR
+from src.config import (CACHE_TTL_SECONDS, CORS_ORIGINS, DEGRADED_CACHE_TTL_SECONDS, EXPLANATION_TTL_SECONDS,
+                        SERVING_DIR)
 from src.explain.llm_explainer import Explainer
 from src.recommender import HybridRecommender
 from src.serving.cache import Cache
@@ -86,7 +87,7 @@ def create_app(rec: HybridRecommender | None = None, cache: Cache | None = None,
                 generated, gen_source = await state.explainer.explain(profile, missing)
                 explanations.update(generated)
                 source = gen_source if len(missing) == len(recs) else "mixed"
-                if not seed_iidx:
+                if not seed_iidx and gen_source == "llm":  # templates are cheap; only cache LLM text
                     await state.cache.set_many_json(
                         {f"expl:{CACHE_VERSION}:{user_key}:{mid}": text for mid, text in generated.items()},
                         EXPLANATION_TTL_SECONDS)
@@ -143,7 +144,8 @@ def create_app(rec: HybridRecommender | None = None, cache: Cache | None = None,
             return Response(content=f'{raw[:-1]},"cached":true,"latency_ms":{latency:.3f}}}',
                             media_type="application/json")
         body = await single_flight(state, key, lambda: compute(state, req, uidx, seed_iidx))
-        await state.cache.set_json(key, body, CACHE_TTL_SECONDS)
+        degraded = req.explain and state.explainer.llm_enabled and body["explanation_source"] in ("template", "mixed")
+        await state.cache.set_json(key, body, DEGRADED_CACHE_TTL_SECONDS if degraded else CACHE_TTL_SECONDS)
         latency = (time.perf_counter() - t0) * 1000
         state.stats.record(latency, False)
         return RecommendationResponse(**body, cached=False, latency_ms=round(latency, 3))
