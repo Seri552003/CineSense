@@ -1,6 +1,6 @@
 # CineSense evaluation report
 
-_Generated 2026-12-07T23:46:40+00:00 by `python -m src.evaluation.report` from `artifacts/reports/*.json`._
+_Generated 2026-12-08T19:19:38+00:00 by `python -m src.evaluation.report` from `artifacts/reports/*.json`._
 
 ## Headline numbers
 
@@ -11,7 +11,7 @@ _Generated 2026-12-07T23:46:40+00:00 by `python -m src.evaluation.report` from `
 | Retrieval p95 latency reduction, HNSW vs. brute force | 77.9% |
 | HNSW recall@10 vs. exact search | 99.1% |
 | Items indexed | 62423 |
-| Concurrent connections sustained (error rate) | n/a (n/a) |
+| Concurrent connections sustained (error rate) | 5000 (0.0%) |
 
 ## Ranking quality (test split)
 
@@ -52,3 +52,11 @@ _Generated 2026-12-07T23:46:40+00:00 by `python -m src.evaluation.report` from `
 | HNSW efSearch=200 | 0.295 | 0.512 | 0.605 | 99.1% |
 | HNSW efSearch=256 | 0.351 | 0.512 | 0.655 | 99.4% |
 | HNSW efSearch=512 | 0.820 | 1.000 | 1.167 | 99.9% |
+
+## Load test
+
+`5000` concurrent connections, 100000 requests, explain=True.
+
+| Throughput (req/s) | p50 ms | p95 ms | p99 ms | Error rate | Cache hit ratio |
+|---|---|---|---|---|---|
+| 221 | 26357.3 | 28975.1 | 29720.8 | 0.0% | 34.5% |
