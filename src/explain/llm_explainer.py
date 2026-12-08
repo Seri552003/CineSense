@@ -6,8 +6,8 @@ the user's own history - the liked movies closest to it in the multimodal
 content space, plus the directors / cast / genres they share - together with
 the ranking signals (collaborative, graph, content scores).
 
-Generation: one batched call per request to Llama 3.1 8B Instant on Groq's
-OpenAI-compatible endpoint, in JSON mode, bounded by a concurrency semaphore
+Generation: one batched call per request to an open-weight LLM on Groq's
+OpenAI-compatible endpoint (default gpt-oss-20b; LLM_MODEL_NAME picks any Groq chat model, e.g. Llama), in JSON mode, bounded by a concurrency semaphore
 and a timeout. Any failure (no key, timeout, bad JSON, rate limit) falls back
 to the deterministic template. Under load the explainer sheds instead of
 queueing: if every LLM slot is busy, or the provider rate-limited us recently
@@ -128,6 +128,8 @@ class Explainer:
             "max_tokens": LLM_MAX_TOKENS,
             "response_format": {"type": "json_object"},
         }
+        if self.model.startswith("openai/gpt-oss"):
+            payload["reasoning_effort"] = "low"  # reasoning tokens count toward max_tokens
         headers = {"Authorization": f"Bearer {self.api_key}"}
         async with self._sem:
             self.stats["llm_calls"] += 1

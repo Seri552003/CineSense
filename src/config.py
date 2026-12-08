@@ -120,12 +120,14 @@ RANKER_TRAIN_USERS = 20000
 # LLM explanation layer
 # ---------------------------------------------------------------------------
 LLM_PROVIDER = "groq"
-LLM_MODEL_NAME = os.getenv("LLM_MODEL_NAME", "llama-3.1-8b-instant")
+# Any Groq chat model id. gpt-oss models are reasoning models: their hidden reasoning counts toward
+# LLM_MAX_TOKENS, so the explainer asks them for low reasoning effort.
+LLM_MODEL_NAME = os.getenv("LLM_MODEL_NAME", "openai/gpt-oss-20b")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_API_URL = os.getenv("GROQ_API_URL", "https://api.groq.com/openai/v1/chat/completions")
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", 8))
 LLM_MAX_CONCURRENCY = int(os.getenv("LLM_MAX_CONCURRENCY", 16))
-LLM_MAX_TOKENS = 600
+LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", 1500))
 
 # ---------------------------------------------------------------------------
 # Serving

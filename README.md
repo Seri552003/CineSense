@@ -4,7 +4,7 @@ CineSense is a hybrid movie recommendation engine built on the MovieLens 25M dat
 
 - **Retrieval:** a two-tower neural model whose item tower fuses SBERT plot embeddings and CLIP poster embeddings. Candidates come from a FAISS HNSW index over all 62K+ movies.
 - **Re-ranking:** LightGCN graph embeddings over a user–item–director–actor–genre graph, combined by a neural re-ranker.
-- **Explanations:** each recommendation is explained by an LLM (Llama 3.1 on Groq), grounded in the user's own history.
+- **Explanations:** each recommendation is explained by an open-weight LLM on Groq (gpt-oss-20b by default; any Groq chat model, e.g. Llama, via `LLM_MODEL_NAME`), grounded in the user's own history.
 - **Serving:** FastAPI with Redis caching and a React dashboard. Feedback is logged for periodic retraining.
 
 ## What each piece does
@@ -14,7 +14,7 @@ CineSense is a hybrid movie recommendation engine built on the MovieLens 25M dat
 | Two-tower retrieval + LightGCN re-ranking on ML-25M, improving NDCG@10 | `src/models/two_tower.py`, `src/models/lightgcn.py`, `src/models/ranker.py`, `src/recommender.py` | `src/evaluation/offline_eval.py`: content baseline vs. two-tower vs. +LightGCN vs. full hybrid |
 | SBERT + CLIP fused multimodal item representations for cold start | `src/features/{text,image}_embeddings.py`, `src/features/multimodal.py`, gated fusion in `two_tower.py`, hybrid MF in `matrix_factorization.py` | `artifacts/reports/cold_start.json`: RMSE on movies with < 10 training ratings, collaborative-only vs. multimodal |
 | FAISS HNSW over 62K+ item embeddings | `src/retrieval/faiss_index.py` | `src/evaluation/benchmark_latency.py`: p50/p95/p99 vs. brute-force cosine and recall@10 vs. exact search, with an efSearch sweep |
-| LLM explanation layer (Llama 3.1 / Groq) behind FastAPI + Redis at 5K+ concurrency | `src/explain/`, `src/serving/` | `src/evaluation/load_test.py`: 5,000 concurrent connections, throughput, p95, error rate |
+| LLM explanation layer (open-weight LLM on Groq) behind FastAPI + Redis at 5K+ concurrency | `src/explain/`, `src/serving/` | `src/evaluation/load_test.py`: 5,000 concurrent connections, throughput, p95, error rate |
 
 All results are written to `artifacts/reports/*.json`. `make evaluate` renders them into **[docs/evaluation_report.md](docs/evaluation_report.md)**.
 
@@ -46,7 +46,7 @@ Two-tower retrieval (gated multimodal item tower, history-pooled user tower)
 Re-ranking: LightGCN score + content sim + genre affinity + popularity + quality ──> neural listwise ranker
             |
             v
-Explainability: RAG evidence from the user's own history ──> Llama 3.1 8B on Groq (JSON mode), template fallback
+Explainability: RAG evidence from the user's own history ──> gpt-oss-20b on Groq (JSON mode), template fallback
             |
             v
 FastAPI (thread-pooled numpy/FAISS, single-flight) + Redis (responses, explanations, feedback stream)
@@ -65,7 +65,7 @@ More detail on the design decisions is in [docs/architecture.md](docs/architectu
 | Embeddings | sentence-transformers (`all-MiniLM-L6-v2`), CLIP (`openai/clip-vit-base-patch32`), Hugging Face `transformers` |
 | Models | PyTorch: two-tower (in-batch softmax + logQ), LightGCN (BPR), biased MF, listwise neural ranker; scipy.sparse graph |
 | Retrieval | FAISS `IndexHNSWFlat` (M=32, efConstruction=200) |
-| Explainability / LLM | Groq API (OpenAI-compatible), Llama 3.1 8B Instant, httpx |
+| Explainability / LLM | Groq API (OpenAI-compatible), gpt-oss-20b (configurable), httpx |
 | Serving | FastAPI, Uvicorn, Redis (`redis.asyncio`), Pydantic v2 |
 | Frontend | React 18, Vite, Axios |
 | Infra & testing | Docker, docker compose, GitHub Actions, Pytest, aiohttp load generator |
@@ -98,7 +98,7 @@ cinesense/
 │   │   ├── lightgcn.py             # graph re-ranking embeddings
 │   │   └── ranker.py               # listwise neural re-ranker
 │   ├── retrieval/faiss_index.py    # HNSW build / search with seen-item filtering
-│   ├── explain/                    # RAG evidence + Groq/Llama explanations
+│   ├── explain/                    # RAG evidence + Groq LLM explanations
 │   ├── serving/                    # FastAPI app, Redis cache, schemas, feedback export
 │   └── evaluation/                 # metrics, offline eval, latency benchmark, load test, report
 ├── frontend/                       # React + Vite dashboard

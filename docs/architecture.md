@@ -60,7 +60,7 @@ The loss is listwise softmax cross-entropy, which spreads the target over each l
 ## Explanations (RAG + LLM)
 
 1. **Retrieve evidence.** For each recommended movie, find the user's liked movies closest to it in the multimodal space. Then compute shared directors, cast and genres, and collect the model signals.
-2. **Generate.** Make one JSON-mode call per request to Llama 3.1 8B Instant on Groq, with an explicit instruction to use only the evidence provided. The call is bounded by a semaphore (`LLM_MAX_CONCURRENCY`) and a timeout.
+2. **Generate.** Make one JSON-mode call per request to an open-weight LLM on Groq (gpt-oss-20b by default), with an explicit instruction to use only the evidence provided. The call is bounded by a semaphore (`LLM_MAX_CONCURRENCY`) and a timeout.
 3. **Fall back on failure.** If there is no key, or the call times out, gets rate-limited or returns bad JSON, use a deterministic, evidence-grounded template sentence. The API never blocks on the LLM.
 4. **Cache.** Explanations are cached in Redis per (user, movie) for 24 hours. Recommendation lists are cached for 30 minutes, keyed by a per-user version number that feedback increments.
 

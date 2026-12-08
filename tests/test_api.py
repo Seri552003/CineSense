@@ -134,7 +134,7 @@ def test_llm_explanations_grounded_and_parsed(rec):
     out, source = asyncio.run(exp.explain(prof, recs))
     assert source == "llm" and len(out) == 3 and all(v.startswith("LLM says") for v in out.values())
     p = captured["payload"]
-    assert p["model"] == "llama-3.1-8b-instant" and p["response_format"] == {"type": "json_object"}
+    assert p["model"] == "openai/gpt-oss-20b" and p["reasoning_effort"] == "low" and p["response_format"] == {"type": "json_object"}
     assert "because_you_liked" in p["messages"][1]["content"]  # RAG evidence is in the prompt
 
 
